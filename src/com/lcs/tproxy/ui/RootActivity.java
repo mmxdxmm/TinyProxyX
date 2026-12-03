@@ -11,6 +11,7 @@ import android.widget.TextView;
 import com.lcs.tproxy.core.Control;
 import com.lcs.tproxy.model.Profile;
 import com.lcs.tproxy.model.Store;
+import com.lcs.tproxy.root.EnvCheck;
 import com.lcs.tproxy.root.Root;
 
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ public class RootActivity extends Activity {
     private boolean dLocal = true;
     private boolean dHotspot = true;
     private boolean dUdp = true;
+    private boolean dDns = true;
     private final List<String> dProxy = new ArrayList<String>();
     private final List<String> dBypass = new ArrayList<String>();
     private boolean dirty;
@@ -62,6 +64,7 @@ public class RootActivity extends Activity {
         dLocal = s.rootProxyLocal;
         dHotspot = s.rootHotspot;
         dUdp = s.rootUdp;
+        dDns = s.dnsHijack;
         dProxy.clear();
         dProxy.addAll(s.proxyIfs);
         dBypass.clear();
@@ -75,6 +78,7 @@ public class RootActivity extends Activity {
         s.rootProxyLocal = dLocal;
         s.rootHotspot = dHotspot;
         s.rootUdp = dUdp;
+        s.dnsHijack = dDns;
         s.proxyIfs = new ArrayList<String>(dProxy);
         s.bypassIfs = new ArrayList<String>(dBypass);
         return s;
@@ -86,6 +90,7 @@ public class RootActivity extends Activity {
         s.rootProxyLocal = dLocal;
         s.rootHotspot = dHotspot;
         s.rootUdp = dUdp;
+        s.dnsHijack = dDns;
         s.proxyIfs.clear();
         s.proxyIfs.addAll(dProxy);
         s.bypassIfs.clear();
@@ -160,12 +165,17 @@ public class RootActivity extends Activity {
         modeView = Ui.text(this, "", 13.5f, Ui.INK);
         mode.addView(modeView);
         mode.addView(Ui.text(this, "IPv4：本机与转发的 TCP 走 REDIRECT；UDP 按策略处理。\n"
-                + "IPv6：走 mangle TPROXY。\n"
+                + "IPv6：走 mangle TPROXY；「禁用」是静默丢弃，部分 App 会等到超时。\n"
                 + "UDP、QUIC 443、DNS 的「禁用/代理/直连」在「路由」页分别选择；"
                 + "默认 UDP/QUIC 禁用、DNS 代理，不会自动直连。",
                 11.5f, Ui.MUTED));
         mode.addView(switchRow("接管本地应用流量", dLocal, v -> dLocal = v));
         mode.addView(switchRow("代理转发流量（热点 / USB / 以太网）", dHotspot, v -> dHotspot = v));
+        /* 总开关：关掉后 UDP 一律按「禁用」下发，策略页选什么都一样。
+         * QUIC 有自己的一条策略，不跟着这个开关走。 */
+        mode.addView(switchRow("UDP 转发", dUdp, v -> dUdp = v));
+        /* DNS 53 的总开关。老版本只有存档没有控件，策略页选「直连」也永远轮不到。 */
+        mode.addView(switchRow("接管 DNS（53 端口）", dDns, v -> dDns = v));
         TextView policyBtn = Ui.pill(this, "UDP / QUIC 443 / DNS 策略", Ui.NEUTRAL, Ui.INK);
         policyBtn.setOnClickListener(v -> {
             Profile sel = Store.I.selected();
@@ -285,7 +295,7 @@ public class RootActivity extends Activity {
 
     private static String v6Text() {
         String m = v6Mode();
-        if (Profile.V6_BLOCK.equals(m)) return "丢弃";
+        if (Profile.V6_BLOCK.equals(m)) return "静默丢弃（部分 App 会等到超时）";
         if (Profile.V6_DIRECT.equals(m)) return "直连（会漏）";
         return "直送链路";
     }
@@ -324,10 +334,19 @@ public class RootActivity extends Activity {
         Profile sp = Store.I.selected();
         modeView.setText("当前：" + (dLocal ? "本机已接管" : "本机直连")
                 + (dHotspot ? " · 转发已接管" : " · 不接管转发")
-                + " · UDP " + pText(sp == null ? Profile.UDP_BLOCK : sp.effectiveUdpPolicy())
+                + " · UDP " + (dUdp ? pText(sp == null ? Profile.UDP_BLOCK : sp.effectiveUdpPolicy())
+                        : "禁用（总开关关）")
                 + " · QUIC443 " + pText(sp == null ? Profile.UDP_BLOCK : sp.effectiveQuicPolicy())
-                + " · DNS " + pText(sp == null ? Profile.DNS_PROXY : sp.effectiveDnsPolicy())
+                + " · DNS " + (dDns ? pText(sp == null ? Profile.DNS_PROXY : sp.effectiveDnsPolicy())
+                        : "禁用（总开关关）")
                 + " · IPv6 " + v6Text());
+        EnvCheck.V env = Root.lastEnv;
+        if (env != null && env.mismatch()) {
+            modeView.setText(modeView.getText() + "\n⚠ " + env.note);
+            modeView.setTextColor(Ui.DANGER);
+        } else {
+            modeView.setTextColor(Ui.MUTED);
+        }
 
         List<Root.Iface> hot = Root.interfaces();
         StringBuilder hs = new StringBuilder("当前热点网卡：");

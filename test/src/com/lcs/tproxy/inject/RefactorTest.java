@@ -34,6 +34,8 @@ public final class RefactorTest {
 
     public static void main(String[] args) throws Exception {
         ini();
+        route();
+        modesOnDisk();
         injectParsing();
         injectPaths();
         dnsCodec();
@@ -113,6 +115,134 @@ public final class RefactorTest {
         ok(d.hasTemplate(), "defaults has template");
         eq(Ini.escape("a\r\nb\tc"), "a\\r\\nb\\tc", "escape");
         eq(Ini.unescape("a\\r\\nb\\tc"), "a\r\nb\tc", "unescape");
+    }
+
+    /* ------------------------------------------------------------ 卡片上的去向 */
+
+    /* 配置卡上「HTTP / HTTPS 各走哪条路」必须和 InjectServer 的分派表一致。
+     * 每一格都钉一条：2.0.3 之前 UI 自己推，把「http_ip 空 → 由 https 接管」显示成
+     * 「跟随目标:80」、把「http_others=off → 80 直连」显示成「· 关闭」。 */
+
+    private static final String TPL = "http_first=\"[M] [U] [V]\\r\\n\";\n";
+
+    private static void route() {
+        section("SlotMode matrix");
+
+        /* 1 off / off / 有 / 有 */
+        Ini c1 = Ini.parse("http_others=off;\nhttp_ip=1.2.3.4;\n" + TPL);
+        eq(c1.httpMode(), Ini.SlotMode.DIRECT, "#1 http_others=off → DIRECT");
+        ok(c1.httpLabel().indexOf("http_others=off") > 0, "#1 标签说清原因");
+        ok(c1.httpLabel().indexOf("直连目标") == 0, "#1 不说「关闭」");
+        eq(c1.modeLabel(), "http / https 各自独立", "#1 两端点互不接管");
+
+        /* 2 off / on / 有 / 有 */
+        Ini c2 = Ini.parse("http_others=off;\nhttp_direct=on;\nhttp_ip=1.2.3.4;\n" + TPL);
+        eq(c2.httpMode(), Ini.SlotMode.DIRECT, "#2 off+direct → DIRECT");
+
+        /* 3 on / on / 有 / 有 */
+        Ini c3 = Ini.parse("http_others=on;\nhttp_direct=on;\nhttp_ip=1.2.3.4;\n" + TPL);
+        eq(c3.httpMode(), Ini.SlotMode.DIRECT, "#3 direct=on → DIRECT");
+        ok(c3.httpLabel().indexOf("http_direct=on") > 0, "#3 直连原因：http_direct");
+
+        /* 4 on / off / ip 空 / 有模板 */
+        Ini c4 = Ini.parse("http_others=on;\nhttps_ip=gw.example.com;\n"
+                + "https_first=\"CONNECT [H] HTTP/1.1\\r\\n\";\n" + TPL);
+        eq(c4.httpMode(), Ini.SlotMode.VIA_HTTPS, "#4 http_ip 空 → VIA_HTTPS");
+        ok(c4.httpLabel().indexOf("由 https 接管 → gw.example.com:443") == 0, "#4 接管标签带真实端点");
+        ok(c4.httpLabel().indexOf("https_first") > 0, "#4 说的是 https_first 不是 http_first");
+        eq(c4.modeLabel(), "80 端口由 https 槽接管", "#4 模式行如实");
+
+        /* 5 on / off / ip 空 / https 无网关：交给 https 槽，但那一槽没网关，
+         *   InjectServer 的 PATH 落回 0（直连），标签必须跟着说直连。 */
+        Ini c5 = Ini.parse("http_others=on;\nhttps_connect=off;\n");
+        eq(c5.httpMode(), Ini.SlotMode.DIRECT, "#5 ip 空且 https 无网关 → 实际 DIRECT");
+        ok(c5.httpLabel().indexOf("http_ip 未填且 https 槽无网关") > 0, "#5 直连原因说清是 https 没网关");
+        ok(c5.httpLabel().indexOf("由 https 接管") < 0, "#5 不许再说接管");
+        eq(c5.modeLabel(), "80 端口交给 https 槽（当前无网关，实际直连）", "#5 模式行说清「交给但没网关」");
+        eq(Ini.parse("http_others=on;\nhttps_ip=gw.example.com;\nhttps_direct=on;\n").httpMode(),
+                Ini.SlotMode.DIRECT, "#5b https_direct=on 同样没有网关");
+        eq(Ini.parse("http_others=on;\nhttps_connect=off;\nhttps_ip=gw.example.com;\n").httpMode(),
+                Ini.SlotMode.DIRECT, "#5c https_connect=off 同样没有网关");
+
+        /* 6 on / off / 有 / 有 */
+        Ini c6 = Ini.parse("http_others=on;\nhttp_ip=1.2.3.4;\n" + TPL);
+        eq(c6.httpMode(), Ini.SlotMode.INJECT, "#6 ip+模板 → INJECT");
+        ok(c6.httpLabel().indexOf("1.2.3.4:80 · 注入 http_first") == 0, "#6 注入标签");
+
+        /* 7 on / off / 有 / 空 */
+        Ini c7 = Ini.parse("http_others=on;\nhttp_ip=1.2.3.4;\n");
+        eq(c7.httpMode(), Ini.SlotMode.RAW, "#7 ip+空模板 → RAW");
+        ok(c7.httpLabel().indexOf("原样转发") > 0, "#7 空模板说「原样转发」");
+
+        /* 8 https on / off / 有 / 有 */
+        Ini c8 = Ini.parse("https_ip=gw.example.com;\n"
+                + "https_first=\"CONNECT [H] HTTP/1.1\\r\\n\";\n");
+        eq(c8.httpsMode(), Ini.SlotMode.INJECT, "#8 https ip+模板 → INJECT");
+        ok(c8.httpsLabel().indexOf("gw.example.com:443") == 0, "#8 https 标签");
+
+        /* 9 https on / off / ip 空 / 有模板 */
+        Ini c9 = Ini.parse("https_connect=on;\nhttps_direct=off;\n");
+        eq(c9.httpsMode(), Ini.SlotMode.DIRECT, "#9 https_ip 空 → DIRECT");
+        ok(c9.httpsLabel().indexOf("https_ip 未填") > 0, "#9 直连原因：https_ip 未填");
+        eq(Ini.parse("https_connect=off;\n").httpsMode(), Ini.SlotMode.DIRECT, "https_connect=off → DIRECT");
+    }
+
+    /* ------------------------------------------------------- 新键（阶段三） */
+
+    private static void modesOnDisk() {
+        section("http_mode / https_mode");
+
+        Ini viaKey = Ini.parse("http_mode=via-https;\nhttp_ip=9.9.9.9;\nhttp_first=x;\n"
+                + "https_ip=gw.example.com;\n");
+        eq(viaKey.httpMode(), Ini.SlotMode.VIA_HTTPS, "新键 via-https 压过老键 ip");
+        eq(viaKey.httpIp, "", "via-https 落盘时清 ip");
+
+        Ini rawKey = Ini.parse("http_mode=raw;\nhttp_ip=1.2.3.4;\nhttp_first=\"[M] [U] [V]\\r\\n\";\n");
+        eq(rawKey.httpMode(), Ini.SlotMode.RAW, "新键 raw 清模板");
+        eq(rawKey.httpFirst, "", "raw 落盘时清 http_first");
+
+        Ini dirKey = Ini.parse("http_mode=direct;\nhttp_ip=1.2.3.4;\n");
+        eq(dirKey.httpMode(), Ini.SlotMode.DIRECT, "新键 direct");
+        eq(dirKey.httpOn, false, "direct → http_others=off");
+
+        Ini injKey = Ini.parse("https_mode=inject;\nhttps_ip=g;\nhttps_first=t;\n");
+        eq(injKey.httpsMode(), Ini.SlotMode.INJECT, "新键 https inject");
+
+        Ini bad = Ini.parse("http_mode=xx;\nhttp_ip=1.2.3.4;\n" + TPL);
+        eq(bad.httpMode(), Ini.SlotMode.INJECT, "非法值回落老键");
+        ok(bad.compatNote.indexOf("http_mode") >= 0, "非法值留一句提示");
+
+        /* 幂等：dump → parse → dump 逐字节相同 */
+        Ini a = Ini.parse("http_others=on;\nhttp_ip=1.2.3.4;\n" + TPL + "https_ip=g;\n");
+        String once = a.dump();
+        String twice = Ini.parse(once).dump();
+        eq(twice, once, "dump→parse→dump 幂等");
+        ok(once.indexOf("http_mode=inject;") > 0, "dump 里带 http_mode");
+        ok(once.indexOf("http_mode=") < once.indexOf("http_others="), "http_mode 在 http 键组第一行");
+
+        /* 新键写在组首，老版本按老键读出来 PATH 相同（用新 parse 模拟：清掉新键再读） */
+        String oldView = once.replace("http_mode=inject;\n", "")
+                .replace("https_mode=raw;\n", "").replace("https_mode=inject;\n", "");
+        eq(Ini.parse(oldView).httpMode(), Ini.SlotMode.INJECT, "新→老：老键仍推出 INJECT");
+        eq(Ini.parse(oldView).httpsMode(), Ini.SlotMode.RAW, "新→老：https 仍推出 RAW");
+
+        /* 借槽 + 暂无网关：dump 必须留住「交给 https」的意图，不能写死成 off */
+        Ini wait = Ini.parse("http_others=on;\nhttp_ip=;\nhttps_connect=on;\nhttps_ip=;\n");
+        eq(wait.httpMode(), Ini.SlotMode.DIRECT, "暂无网关：实际仍是 DIRECT");
+        String held = wait.dump();
+        ok(held.indexOf("http_others=on;") > 0, "dump 保留 http_others=on");
+        ok(held.indexOf("http_mode=via-https;") > 0, "dump 保留 http_mode=via-https");
+        ok(held.indexOf("https_connect=on;") > 0, "dump 保留 https_connect=on");
+        Ini later = Ini.parse(held.replace("https_ip=;", "https_ip=gw.example.com;"));
+        eq(later.httpMode(), Ini.SlotMode.VIA_HTTPS, "补上网关后重新接管（意图没丢）");
+
+        /* direct 的两种老写法各自保留，行为都是 DIRECT */
+        Ini dOn = Ini.parse("http_direct=on;\nhttp_ip=1.2.3.4;\n");
+        Ini dOff = Ini.parse("http_others=off;\nhttp_ip=1.2.3.4;\n");
+        eq(dOn.httpMode(), Ini.SlotMode.DIRECT, "http_direct=on 仍是 DIRECT");
+        eq(dOff.httpMode(), Ini.SlotMode.DIRECT, "http_others=off 仍是 DIRECT");
+        ok(dOn.dump().indexOf("http_direct=on;") > 0, "direct=on 写法原样保留");
+        ok(dOff.dump().indexOf("http_others=off;") > 0, "others=off 写法原样保留");
     }
 
     /* --------------------------------------------------------- inject parsing */

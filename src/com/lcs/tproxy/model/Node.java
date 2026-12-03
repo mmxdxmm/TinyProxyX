@@ -281,13 +281,14 @@ public class Node {
 
     private String injectSummary() {
         com.lcs.tproxy.inject.Ini c = com.lcs.tproxy.inject.Ini.parse(ini);
-        String s = "HTTP " + slotText(c.httpOn, c.httpDirect, c.httpIp, c.httpPort, c.httpFirst)
-                + " · HTTPS " + slotText(c.httpsOn, c.httpsDirect, c.httpsIp, c.httpsPort, c.httpsFirst);
+        String s = "HTTP " + c.httpLabel() + " · HTTPS " + c.httpsLabel();
         if (udpNode != null) s += " · UDP→" + udpNode.addr();
         return s;
     }
 
-    /** 关 / 直连 / 110.242.70.68:443 注入 */
+    /** @deprecated 文案统一由 {@link com.lcs.tproxy.inject.Ini#httpLabel()} 出；
+     *  留着旧签名只为外部调用不断，新代码别再走这里。 */
+    @Deprecated
     private static String slotText(boolean on, boolean direct, String ip, int port, String first) {
         if (!on) return "关";
         if (direct || ip == null || ip.length() == 0) return "直连";

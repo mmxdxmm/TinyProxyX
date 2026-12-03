@@ -66,7 +66,9 @@ public class Links {
         n.ini = text;
         n.host = c.httpsIp.length() > 0 ? c.httpsIp : c.httpIp;
         n.port = c.httpsIp.length() > 0 ? c.httpsPort : c.httpPort;
-        n.security = c.httpsDispose ? "tls" : "none";
+        /* 注入配置的 TLS 由 InjectServer 自己包，跟 xray 出站的 security 字段无关；
+         * 以前把 httpsDispose 映射成 tls，会让节点卡片显示成 TLS 节点、导出 xray 时也带上 tls。 */
+        n.security = "none";
         n.name = c.name.length() > 0 ? c.name : (n.host.length() > 0 ? "注入 " + n.host : "注入配置");
         Profile p = new Profile(n.name);
         p.chain.add(n);

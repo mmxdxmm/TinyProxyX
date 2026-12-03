@@ -6,7 +6,7 @@
 - 包名：`com.lcs.tproxy`
 - 最低系统：Android 8.0（API 26），目标 API 34
 - 架构：`arm64-v8a`
-- 当前版本：**2.0.3**（versionCode 60）
+- 当前版本：**2.0.4**（versionCode 61）
 
 ## 功能
 
@@ -25,8 +25,8 @@
 ## 下载
 
 - 最新版本：[Releases](https://github.com/mmxdxmm/TinyProxyX/releases/latest)
-- 仓库内副本：[`release/TinyProxyX-2.0.3.apk`](release/TinyProxyX-2.0.3.apk)（16 MB）
-- SHA-256：`c5f6cad9be222bccfd4ba72455b5a7f1042916e60f5e1f1453da9d411628478a`
+- 仓库内副本：[`release/TinyProxyX-2.0.4.apk`](release/TinyProxyX-2.0.4.apk)（16 MB）
+- SHA-256：`3F2F13B391AFE98D7236E4EF81422AD7229A819DBBA88B799D933B039478D877`
 - 签名证书 SHA-256：`f8766faafdb62fdf43be18f2ffe83d53647887508aefb8e0a00524943d5aa504`
   （与 1.5.6 起各版本同一张证书，可直接覆盖安装）
 
@@ -80,6 +80,8 @@ bash test/run.sh
 ## 版本与更新日志
 
 见 [`说明.txt`](说明.txt)，按版本从新到旧记录每个改动的现象、根因和验证方式。
+
+2.0.4 修的是热点模式「界面说接管了、设备却上不了网」：槽行为收敛成四态并新增 `http_mode/https_mode`（双写老键），编辑页加槽行为选择器；root 规则回显网卡并对账，本机 IPv4 的禁用从静默丢包改成 filter 主动 REJECT；`dnsHijack/rootUdp` 补成真正的总开关（QUIC 仍独立），并删掉从未被读取的 `rootIpv6`。IPv6「禁用」仍是无回包的静默丢弃，文案已改成「部分 App 会等到超时」。
 
 2.0.3 把 Xray 协议配置项补齐到与 v2rayNG 一致：VLESS `encryption`、KCP `seed/mtu/tti`、gRPC `multi`、XHTTP `mode/extra`、TLS ECH / 证书 pin、REALITY `mldsa65Verify`、`finalmask`、TCP HTTP 伪装；主界面右上角「热点」按钮同时改名「高级」。
 

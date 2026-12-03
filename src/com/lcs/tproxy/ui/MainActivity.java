@@ -472,13 +472,15 @@ public class MainActivity extends Activity implements Control.Watcher {
         com.lcs.tproxy.inject.Ini c = com.lcs.tproxy.inject.Ini.parse(n.ini);
         LinearLayout box = Ui.column(this);
         box.setPadding(0, Ui.dp(this, 8), 0, 0);
-        box.addView(row2("HTTP", (c.httpIp.length() > 0 ? c.httpIp : "跟随目标") + ":" + c.httpPort
-                + (c.httpOn ? (c.httpDispose && c.httpFirst.length() > 0 ? " · 注入" : " · 直连") : " · 关闭")));
-        box.addView(row2("HTTPS", (c.httpsIp.length() > 0 ? c.httpsIp : "跟随目标") + ":" + c.httpsPort
-                + (c.httpsOn ? (c.httpsDispose && c.httpsFirst.length() > 0 ? " · 注入" : " · 直连") : " · 关闭")));
+        /* 去向交给 Ini 算（和 InjectServer 的分派表同源），这里只排版。以前这一块自己推：
+         * 「http_ip 空 → 由 https 接管」显示成「跟随目标:80」，
+         * 「http_others=off → 80 直连目标」显示成「· 关闭」，
+         * 而且只要 http_first 非空就写「· 注入」，那模板在接管路径上一个字节都用不上。 */
+        box.addView(row2("HTTP", c.httpLabel()));
+        box.addView(row2("HTTPS", c.httpsLabel()));
         box.addView(row2("DNS", c.dnsUrl.length() > 0 ? c.dnsUrl
                 : (c.dnsIp.length() > 0 ? c.dnsIp + ":" + c.dnsPort : "继承全局")));
-        box.addView(row2("模式", c.httpFallbackHttps ? "http 未配置时由 https 接管" : "http/https 各自独立"));
+        box.addView(row2("模式", c.modeLabel()));
         if (n.udpNode != null) {
             box.addView(row2("UDP", n.udpNode.type.toUpperCase() + " " + n.udpNode.addr()
                     + (n.udpViaInject ? " · 经注入" : " · 直连")));

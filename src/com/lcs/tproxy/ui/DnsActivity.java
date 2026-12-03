@@ -28,7 +28,6 @@ public class DnsActivity extends Activity {
     private EditText bootSniField;
     /* 草稿：开关和输入框都改这份，点「保存」才写回 Store */
     private boolean dnsEnabled;
-    private boolean dnsHijack;
     private boolean bootEnabled;
     private boolean bootSecure;
     private boolean dirty;
@@ -43,7 +42,6 @@ public class DnsActivity extends Activity {
         Ui.lightStatus(this);
         Store.Settings s = Store.I.settings;
         dnsEnabled = s.dnsEnabled;
-        dnsHijack = s.dnsHijack;
         bootEnabled = s.bootEnabled;
         bootSecure = Boot.SECURE.equals(s.bootMode);
         setContentView(build());
@@ -80,7 +78,6 @@ public class DnsActivity extends Activity {
         s.dnsRemote = remoteField.getText().toString().trim();
         s.dnsDomestic = domesticField.getText().toString().trim();
         s.dnsEnabled = dnsEnabled;
-        s.dnsHijack = dnsHijack;
         s.bootEnabled = bootEnabled;
         s.bootMode = bootSecure ? Boot.SECURE : Boot.PLAIN;
         s.bootIp = bootIpField.getText().toString().trim();

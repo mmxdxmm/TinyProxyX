@@ -119,7 +119,7 @@ public final class ConfDiff {
                             s.rootHotspot = lan;
                             s.rootProxyLocal = !lan;
                             s.rootUdp = ipv6;
-                            s.rootIpv6 = ipv6;
+                            /* rootIpv6 / dnsHijack 已删：IPv6 走 profile.v6，DNS 53 跟着路由页的三态 */
                             write("in-" + root + "-" + mode + "-" + lan + "-" + ipv6 + "-" + sn,
                                     p, root, 0, s);
                         }
@@ -209,7 +209,6 @@ public final class ConfDiff {
                         p.dnsPolicy = dp;
                         Store.Settings s = new Store.Settings();
                         s.dnsEnabled = on == 1;
-                        s.dnsHijack = on == 1;
                         s.dnsRemote = resolvers[(n >> 1) % resolvers.length];
                         s.dnsDomestic = resolvers[n % resolvers.length];
                         s.bootEnabled = on == 1;

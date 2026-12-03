@@ -33,11 +33,10 @@ public class Store {
         public String coreUrl = "";
         /** 订阅地址，一行一个 */
         public String subUrls = "";
-        /* global dns (v2rayNG style): remote/domestic resolvers, 53 hijack */
+        /* global dns (v2rayNG style): remote/domestic resolvers */
         public boolean dnsEnabled = false;
         public String dnsRemote = "";
         public String dnsDomestic = "";
-        public boolean dnsHijack = true;
         /* 自定义 bootstrap DNS：连接建立时先向它解析所有域名，结果缓存到断开为止。
          * 双模式：明文（UDP，失败转 TCP）/ 加密（443 DoH、853 DoT），都直连填的 IP。
          * 全局 DNS 默认写域名，所以 bootstrap 默认开着、默认用阿里 223.5.5.5。 */
@@ -56,8 +55,9 @@ public class Store {
         public boolean rootHotspot = true;
         public boolean rootProxyLocal = true;
         public boolean rootUdp = true;
-        /** ip6tables 同步下发，堵住 IPv6 侧漏 */
-        public boolean rootIpv6 = true;
+        /** DNS 接管总开关：关掉后 53 一律按禁用下发，策略页选什么都一样。
+         *  老版本只有 root 手动应用看它，服务启动时不看；现在两条路都看。 */
+        public boolean dnsHijack = true;
         /** 规则已下发但应用没在跑（被杀/崩溃）时，下次启动兜底清理 */
         public boolean rootArmed = false;
         /** v1.4.3 一次性迁移标记：把旧默认「绕过大陆」改成「全部走代理」 */
@@ -82,7 +82,6 @@ public class Store {
                 o.put("dnsEnabled", dnsEnabled);
                 o.put("dnsRemote", dnsRemote);
                 o.put("dnsDomestic", dnsDomestic);
-                o.put("dnsHijack", dnsHijack);
                 o.put("bootEnabled", bootEnabled);
                 o.put("bootMode", bootMode);
                 o.put("bootIp", bootIp);
@@ -99,7 +98,7 @@ public class Store {
                 o.put("rootHotspot", rootHotspot);
                 o.put("rootProxyLocal", rootProxyLocal);
                 o.put("rootUdp", rootUdp);
-                o.put("rootIpv6", rootIpv6);
+                o.put("dnsHijack", dnsHijack);
                 o.put("rootArmed", rootArmed);
             o.put("presetMoved", presetMoved);
                 o.put("proxyIfs", new JSONArray(proxyIfs));
@@ -125,7 +124,6 @@ public class Store {
             s.dnsEnabled = o.optBoolean("dnsEnabled", false);
             s.dnsRemote = o.optString("dnsRemote", "");
             s.dnsDomestic = o.optString("dnsDomestic", "");
-            s.dnsHijack = o.optBoolean("dnsHijack", true);
             s.bootEnabled = o.optBoolean("bootEnabled", true);
             s.bootMode = o.optString("bootMode", "plain");
             s.bootIp = o.optString("bootIp", "223.5.5.5");
@@ -145,7 +143,7 @@ public class Store {
             s.rootHotspot = o.optBoolean("rootHotspot", true);
             s.rootProxyLocal = o.optBoolean("rootProxyLocal", true);
             s.rootUdp = o.optBoolean("rootUdp", true);
-            s.rootIpv6 = o.optBoolean("rootIpv6", true);
+            s.dnsHijack = o.optBoolean("dnsHijack", true);
             s.rootArmed = o.optBoolean("rootArmed", false);
             s.presetMoved = o.optBoolean("presetMoved", false);
             s.proxyIfs = strList(o.optJSONArray("proxyIfs"));

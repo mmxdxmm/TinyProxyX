@@ -11,6 +11,7 @@ import com.lcs.tproxy.core.Engine;
 import com.lcs.tproxy.core.Notify;
 import com.lcs.tproxy.model.Profile;
 import com.lcs.tproxy.model.Store;
+import com.lcs.tproxy.root.EnvCheck;
 import com.lcs.tproxy.root.Root;
 
 import java.util.List;
@@ -89,6 +90,8 @@ public class RootService extends Service {
             return;
         }
         armed(true);
+        EnvCheck.V env = Root.lastEnv;
+        if (env != null && env.mismatch()) Engine.I.log("警告：" + env.note);
         Engine.I.log("root 规则已核验：网卡 " + note
                 + " · UDP " + policyText(p == null ? Profile.UDP_BLOCK : p.effectiveUdpPolicy())
                 + " · QUIC443 " + policyText(p == null ? Profile.UDP_BLOCK : p.effectiveQuicPolicy())
@@ -104,7 +107,7 @@ public class RootService extends Service {
     }
 
     private static String v6Text(String v6) {
-        if (Profile.V6_BLOCK.equals(v6)) return "丢弃（DNS 按策略）";
+        if (Profile.V6_BLOCK.equals(v6)) return "静默丢弃（可能等到超时；DNS 按策略）";
         if (Profile.V6_DIRECT.equals(v6)) return "直连（会漏）";
         return "直送链路";
     }

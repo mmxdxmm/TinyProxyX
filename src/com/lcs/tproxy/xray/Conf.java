@@ -169,7 +169,7 @@ public class Conf {
         if (root && outs != null) {
             for (int i = 0; i < outs.length(); i++) {
                 JSONObject o = outs.optJSONObject(i);
-                if (o != null) mark(o);
+                if (o != null) legacyMark(o);
             }
         }
         sanitizeRawGeo(c);
@@ -279,6 +279,11 @@ public class Conf {
         tp.put("port", port);
         tp.put("protocol", "dokodemo-door");
         tp.put("settings", new JSONObject().put("network", "tcp,udp").put("followRedirect", true));
+        /* 少了这行，TPROXY 入站（v4 UDP + v6 全线）就永远拿不到域名：
+         * routing 的 domainStrategy 是 IPIfNonMatch，只有 IP 规则能命中，
+         * geosite 与用户自定义的域名分流对热点设备等于不存在。
+         * redirect-in 一直是有 sniff 的，两边行为不一致。 */
+        if (sniff) tp.put("sniffing", sniffing());
         tp.put("streamSettings", new JSONObject().put("sockopt",
                 new JSONObject().put("tproxy", "tproxy")));
         return tp;
@@ -447,7 +452,7 @@ public class Conf {
              * streamSettings.sockopt.dialerProxy，不再用 outbound.proxySettings。 */
             if (i > 0) dialer(o, hops.get(i - 1).tag);
             if (i == exitIdx) o.put("mux", new JSONObject().put("enabled", p.mux).put("concurrency", 8));
-            mark(o);
+            legacyMark(o);
             out.array.put(o);
         }
 
@@ -465,12 +470,12 @@ public class Conf {
             boolean viaInject = p.udpSplitViaInject() && hasInject && Node.udpOverTcp(udp)
                     && udp.netId() != Kinds.NET_KCP && udp.netId() != Kinds.NET_QUIC;
             if (viaInject) dialer(o, TAG_PROXY);
-            mark(o);
+            legacyMark(o);
             out.array.put(o);
         }
 
         JSONObject direct = freedom(TAG_DIRECT);
-        mark(direct);
+        legacyMark(direct);
         out.array.put(direct);
         out.array.put(blackhole(TAG_BLOCK));
         if (hijack) {
@@ -483,7 +488,7 @@ public class Conf {
         }
         if (!directDns.isEmpty()) {
             JSONObject d = freedom(TAG_DNS_PIN);
-            mark(d);
+            legacyMark(d);
             /* 先用 hosts 里启动时钉死的 IP 把域名解掉（domainStrategy=UseIP），再把这条
              * 已经带 IP 的连接交给 proxy 出站（dialerProxy）—— 节点收到的是 IP，不再自己解析；
              * DoH 的 TLS 在这一层之上，SNI 还是域名，证书照常校验。 */
@@ -525,7 +530,7 @@ public class Conf {
      *  不再写 sockopt.mark：Android 用 fwmark 选网络，自己盖一个 255 会让内核落到
      *  `ip rule … unreachable`，root 模式下 xray 拨节点直接 connect: network is unreachable。
      *  root 模式 xray 是 uid 0，Root 的 --uid-owner 0 已经豁免了。 */
-    private static void mark(JSONObject o) throws Exception {
+    private static void legacyMark(JSONObject o) throws Exception {
         JSONObject ss = o.optJSONObject("streamSettings");
         if (ss == null) ss = new JSONObject();
         JSONObject sockopt = ss.optJSONObject("sockopt");

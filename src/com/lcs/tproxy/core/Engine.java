@@ -134,15 +134,14 @@ public class Engine {
                 /* HTTP 注入 / 免流：进程内实现，xray 用 http 出站接进来 */
                 Ini ini = Ini.parse(p.chain.get(0).ini);
                 dns.configure(ini, p.effectiveDnsPolicy());
+                if (ini.compatNote.length() > 0) log("inject cfg: " + ini.compatNote);
                 injector = new InjectServer(ini, dns, new InjectServer.LogSink() {
                     public void log(String line) {
                         Engine.this.log(line);
                     }
                 });
-                log("inject cfg: http=" + (ini.httpIp.length() > 0 ? ini.httpIp : "-")
-                        + ":" + ini.httpPort + (ini.httpDispose && ini.httpFirst.length() > 0 ? "(注入)" : "(直连)")
-                        + "  https=" + (ini.httpsIp.length() > 0 ? ini.httpsIp : "-")
-                        + ":" + ini.httpsPort + (ini.httpsDispose && ini.httpsFirst.length() > 0 ? "(注入)" : "(直连)")
+                /* 启动日志和卡片读同一对 label：日志里说的去向 == 实际分派 */
+                log("inject cfg: HTTP " + ini.httpLabel() + "  ·  HTTPS " + ini.httpsLabel()
                         + "  dns=" + (ini.dnsUrl.length() > 0 ? ini.dnsUrl : ini.dnsIp)
                         + (ini.httpIp.length() == 0 && ini.httpsIp.length() == 0
                         ? "  ← 没有网关地址，这一跳只会原样转发" : ""));
@@ -482,6 +481,11 @@ public class Engine {
             ProcessBuilder pb;
             if (root) {
                 StringBuilder cmd = new StringBuilder();
+                /* su 起来的进程继承的是 shell 的 RLIMIT_NOFILE（不少 ROM 上软限就是 1024）。
+                 * 热点模式下每条被代理的连接要占两个 fd（客户端侧一条、出站一条），
+                 * 一台设备刷抖音就能上百条并发，跑久了 accept 直接 EMFILE：老连接继续转发，
+                 * 新连接全部"连上但没响应"。先抬到 65535，抬不动就退到硬上限，失败不阻塞启动。 */
+                cmd.append("ulimit -n 65535 2>/dev/null || ulimit -n $(ulimit -Hn) 2>/dev/null; ");
                 if (env != null) {
                     for (Map.Entry<String, String> e : env.entrySet()) {
                         cmd.append("export ").append(e.getKey()).append("=")

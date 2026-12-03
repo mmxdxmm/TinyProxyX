@@ -7,9 +7,13 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.lcs.tproxy.core.Control;
@@ -907,6 +911,34 @@ public class EditActivity extends Activity {
         card.addView(legend, Ui.lp(this, -1, -2, 0, 10, 0, 0));
         form.addView(card, Ui.block(this, 0, 10));
 
+        /* 槽行为：让人看见的和 ini 里真正写的是同一件事。
+         * 以前这两个槽只有「参与 / 直连」两个 CheckBox，而「http_ip 留空 = 交给 https」
+         * 这种第三态根本点不出来，界面也就没法解释 80 端口为什么走了 443 的网关。
+         * 这里改的是上面的原文：只替换受影响的键，其余行一字不动。 */
+        LinearLayout slotCard = Ui.card(this);
+        slotCard.addView(Ui.label(this, "槽行为"));
+        final TextView slotTruth = Ui.text(this, summ(area.getText().toString()), 11.5f, Ui.MUTED);
+        slotCard.addView(slotModePicker(area, true));
+        slotCard.addView(slotModePicker(area, false));
+        slotCard.addView(Ui.text(this,
+                "「直连目标」= http_others=off（走真实网络，不经过网关）；"
+                        + "「交给 https 槽」清空 http_ip；「原样转发」清空该槽的模板。"
+                        + "切换会先问一句，因为清空是有损的。",
+                11f, Ui.MUTED), Ui.lp(this, -1, -2, 0, 8, 0, 0));
+        slotCard.addView(slotTruth, Ui.lp(this, -1, -2, 0, 6, 0, 0));
+        area.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            public void afterTextChanged(Editable e) {
+                slotTruth.setText(summ(e.toString()));
+            }
+        });
+        form.addView(slotCard, Ui.block(this, 0, 10));
+
         LinearLayout tips = Ui.card(this);
         tips.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 14));
         tips.addView(Ui.text(this, "端口 80 的请求走 http 槽（http_ip/http_port + http_first）；"
@@ -1002,20 +1034,125 @@ public class EditActivity extends Activity {
     private static String summ(String ini) {
         Ini c = Ini.parse(ini);
         StringBuilder sb = new StringBuilder();
-        sb.append("http ").append(c.httpIp.length() > 0 ? c.httpIp : "-").append(':').append(c.httpPort)
-                .append(tag(c.httpOn, c.httpDirect, c.httpIp, c.httpFirst));
-        sb.append("   https ").append(c.httpsIp.length() > 0 ? c.httpsIp : "-").append(':').append(c.httpsPort)
-                .append(tag(c.httpsOn, c.httpsDirect, c.httpsIp, c.httpsFirst));
+        sb.append("HTTP ").append(c.httpLabel());
+        sb.append("\nHTTPS ").append(c.httpsLabel());
         if (c.dnsUrl.length() > 0) sb.append("\nDNS ").append(c.dnsUrl);
         return sb.toString();
     }
 
-    /** 一侧槽的实际状态：关闭 / 直连（不注入）/ 没填 ip 交给另一侧 / 注入模板 / 原样转发 */
-    private static String tag(boolean on, boolean direct, String ip, String first) {
-        if (!on) return "（关闭 → 直连）";
-        if (direct) return "（直连·不注入）";
-        if (ip.length() == 0) return "（没填 ip → 交给另一侧）";
-        return first.length() > 0 ? "（注入模板）" : "（原样转发）";
+    /* ---------------------------------------------------------- 槽行为选择器 */
+
+    /* 选项顺序 = 落盘时的状态序号；https 槽没有「交给 https」这一项 */
+    private static final String[] SLOT_HTTP = {"走网关并注入", "走网关原样转发", "直连目标", "交给 https 槽"};
+    private static final String[] SLOT_HTTPS = {"走网关并注入", "走网关原样转发", "直连目标"};
+
+    /** 当前文本对应第几个选项（与 {@link #SLOT_HTTP} / {@link #SLOT_HTTPS} 对齐） */
+    private static int slotIndex(String text, boolean http) {
+        Ini c = Ini.parse(text);
+        Ini.SlotMode m = http ? c.httpMode() : c.httpsMode();
+        if (m == Ini.SlotMode.INJECT) return 0;
+        if (m == Ini.SlotMode.RAW) return 1;
+        return http && m == Ini.SlotMode.VIA_HTTPS ? 3 : 2;
+    }
+
+    private View slotModePicker(final EditText area, final boolean http) {
+        LinearLayout row = Ui.row(this);
+        row.setPadding(0, Ui.dp(this, 6), 0, 0);
+        row.addView(Ui.text(this, http ? "HTTP 槽" : "HTTPS 槽", 13f, Ui.INK),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final Spinner sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item, http ? SLOT_HTTP : SLOT_HTTPS);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setSelection(slotIndex(area.getText().toString(), http), false);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                String txt = area.getText().toString();
+                /* 文本自己变了（用户手改 ini）也会走到这里：同步回选项，不反写文本 */
+                if (pos == slotIndex(txt, http)) return;
+                chooseSlot(area, http, pos);
+            }
+
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        row.addView(sp);
+        return row;
+    }
+
+    private void chooseSlot(final EditText area, final boolean http, final int pos) {
+        final String txt = area.getText().toString();
+        Ini c = Ini.parse(txt);
+        String ip = http ? c.httpIp : c.httpsIp;
+        String first = http ? c.httpFirst : c.httpsFirst;
+        boolean clearFirst = pos == 1 && first.length() > 0;
+        boolean clearIp = http && pos == 3 && ip.length() > 0;
+        Runnable apply = new Runnable() {
+            public void run() {
+                area.setText(withSlot(txt, http, pos));
+            }
+        };
+        if (!clearFirst && !clearIp) {
+            apply.run();
+            return;
+        }
+        String what = clearFirst ? "会把 " + (http ? "http_first" : "https_first") + " 清空"
+                : "会把 http_ip 清空";
+        Ui.confirm(this, "切换槽行为", "这一下" + what + "，之后要重新填。", apply);
+    }
+
+    /** 只改这几个键，注释、缩进、键序、其它键原样保留；缺的键补在末尾 */
+    private static String withSlot(String text, boolean http, int pos) {
+        String[][] kv;
+        if (http) {
+            if (pos == 0) {
+                kv = new String[][]{{"http_mode", "inject"}, {"http_others", "on"}, {"http_direct", "off"}};
+            } else if (pos == 1) {
+                kv = new String[][]{{"http_mode", "raw"}, {"http_others", "on"}, {"http_direct", "off"},
+                        {"http_first", "\"\""}};
+            } else if (pos == 2) {
+                kv = new String[][]{{"http_mode", "direct"}, {"http_others", "off"}, {"http_direct", "off"}};
+            } else {
+                kv = new String[][]{{"http_mode", "via-https"}, {"http_others", "on"}, {"http_direct", "off"},
+                        {"http_ip", ""}};
+            }
+        } else {
+            if (pos == 0) {
+                kv = new String[][]{{"https_mode", "inject"}, {"https_connect", "on"}, {"https_direct", "off"}};
+            } else if (pos == 1) {
+                kv = new String[][]{{"https_mode", "raw"}, {"https_connect", "on"}, {"https_direct", "off"},
+                        {"https_first", "\"\""}};
+            } else {
+                kv = new String[][]{{"https_mode", "direct"}, {"https_connect", "off"}, {"https_direct", "off"}};
+            }
+        }
+        boolean[] used = new boolean[kv.length];
+        StringBuilder out = new StringBuilder();
+        String[] lines = text.split("\n");
+        for (String line : lines) {
+            String t = line.trim();
+            int eq = t.indexOf('=');
+            String k = eq > 0 ? t.substring(0, eq).trim() : "";
+            int hit = -1;
+            for (int i = 0; i < kv.length; i++) {
+                if (!used[i] && kv[i][0].equals(k)) {
+                    hit = i;
+                    break;
+                }
+            }
+            if (hit < 0) {
+                out.append(line).append('\n');
+                continue;
+            }
+            used[hit] = true;
+            out.append(kv[hit][0]).append('=').append(kv[hit][1]).append(";\n");
+        }
+        for (int i = 0; i < kv.length; i++) {
+            if (used[i]) continue;
+            out.append(kv[i][0]).append('=').append(kv[i][1]).append(";\n");
+        }
+        return out.toString();
     }
 
     /* -------------------------------------------------------------------- chain card */

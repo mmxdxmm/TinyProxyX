@@ -38,6 +38,8 @@ public class Root {
     public static final String CH6_LOOP = "TP6_LOOP";
     /** v6 策略是「丢弃」时 filter 表的兜底链：不依赖 mangle 那条规则是否真的生效 */
     private static final String CH6_FWD = "TP6_FWD";
+    /** 本机「禁用」策略的拒绝链：mangle 不能写 REJECT，所以禁用在 filter 里做 */
+    private static final String CH_LOCAL_BLOCK = "TP_LOCAL_BLOCK";
     private static final String[] CHAINS = {CH_LOCAL, CH_PRE, CH_UDP, CH_FORWARD_UDP, CH_LOOP,
             CH6_LOCAL, CH6_PRE, CH6_UDP, CH6_LOOP};
     private static final String V4_LINK = "169.254.0.0/16";
@@ -126,9 +128,16 @@ public class Root {
     /** Main entry: all policies come from the selected profile. */
     public static String script(Context c, Store.Settings s, List<String> proxyIfs,
                                 int redirectPort, int tproxyPort, int uid, String v6, Profile p) {
-        String udp = p == null ? (s.rootUdp ? Profile.UDP_PROXY : Profile.UDP_BLOCK) : p.effectiveUdpPolicy();
+        String udp = s.rootUdp
+                ? (p == null ? Profile.UDP_PROXY : p.effectiveUdpPolicy())
+                : Profile.UDP_BLOCK;
+        /* UDP 与 QUIC 是两条策略：rootUdp 只做 UDP 总开关，QUIC 仍由 quicPolicy 决定。
+         * 手动应用（p == null）保持老语义：开 = 代理，关 = 禁用。 */
         String quic = p == null ? udp : p.effectiveQuicPolicy();
-        String dns = p == null ? (s.dnsHijack ? Profile.DNS_PROXY : Profile.DNS_BLOCK) : p.effectiveDnsPolicy();
+        /* DNS 总开关：关掉后不论策略选什么都按禁用；开则交给 dnsPolicy（预览按代理） */
+        String dns = s.dnsHijack
+                ? (p == null ? Profile.DNS_PROXY : p.effectiveDnsPolicy())
+                : Profile.DNS_BLOCK;
         boolean blockV6 = Profile.V6_BLOCK.equals(v6);
         boolean directV6 = Profile.V6_DIRECT.equals(v6);
         boolean proxyV6 = Profile.V6_PROXY.equals(v6);
@@ -148,9 +157,16 @@ public class Root {
         if (needRoute4) route(b, "ip", "0.0.0.0/0");
         if (needRoute6) route(b, "ip -6", "::/0");
         b.append(UPLINK_SH);
+        /* 回显给 Java 侧对账：规则装到哪几张网卡、实际默认路由在哪张。
+         * 只看退出码的话，网卡名对不上时每条 iptables 都成功，人却上不了网。 */
+        b.append("echo \"TPX_UP=$UP\"\n");
+        b.append("echo \"TPX_IFS=").append(join(proxyIfs)).append("\"\n");
+        b.append("echo \"TPX_ALL=$(ip link show up 2>/dev/null | ")
+                .append("sed -n 's/^[0-9]*: \\([^:@]*\\).*/\\1/p' | tr '\\n' ',')\"\n");
+        tuneConntrack(b, local || forward);
 
         if (local) {
-            localV4(b, s, dns);
+            localV4(b, s, dns, udp, quic);
             localUdpV4(b, s, udp, quic, dns);
             if (proxyUdp) loopV4(b);
         }
@@ -174,15 +190,38 @@ public class Root {
             b.append("run ip6tables -w -t filter -I FORWARD -j ").append(CH6_FWD).append("\n");
         }
         if (local || forward) verify(b, local, forward, needV6, proxyV6, proxy(dns),
-                proxyUdp, needRoute4, needRoute6);
+                proxyUdp, needRoute4, needRoute6,
+                local && (block(udp) || block(quic) || block(dns)));
         b.append("[ \"$FAILED\" -eq 0 ] && echo ROOT_APPLIED\n");
         b.append("[ \"$FAILED\" -ne 0 ] && echo ROOT_RULE_FAILED\n");
         return b.toString();
     }
 
+    /**
+     * conntrack 兜底。热点下每条被代理的连接在 nat/conntrack 里至少留两份记录
+     * （客户端→原目标 被 REDIRECT 的那份、xray 出站的那份），内核默认
+     * nf_conntrack_max 只按内存给了 1.6w~3.2w，TCP 的 ESTABLISHED 还要挂 5 天、
+     * TIME_WAIT 挂 120 秒。客户端掉线、App 被杀、Wi-Fi 睡过去的连接不会发 FIN，
+     * 记录就一直占着位置；表一满内核直接丢新 SYN，表现正是"老连接还能跑、
+     * 新页面全是白屏"。这里只抬上限、只压 TIME_WAIT，不改已有语义。
+     *
+     * 两行都允许失败：部分内核不暴露这些节点（或只读），失败也不能让整条规则链回滚。
+     */
+    private static void tuneConntrack(StringBuilder b, boolean on) {
+        if (!on) return;
+        b.append("echo 65536 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null\n");
+        b.append("echo 30 > /proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait 2>/dev/null\n");
+    }
+
     private static boolean proxy(String p) { return Profile.UDP_PROXY.equals(p); }
     private static boolean direct(String p) { return Profile.UDP_DIRECT.equals(p); }
     private static boolean block(String p) { return Profile.UDP_BLOCK.equals(p); }
+
+    private static String join(List<String> l) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < l.size(); i++) sb.append(i > 0 ? "," : "").append(l.get(i));
+        return sb.toString();
+    }
 
     private static void route(StringBuilder b, String ip, String net) {
         b.append("run ").append(ip).append(" rule add fwmark ").append(FW_MARK)
@@ -194,12 +233,14 @@ public class Root {
 
     /* ------------------------------------------------------------ local IPv4 */
 
-    private static void localV4(StringBuilder b, Store.Settings s, String dns) {
+    private static void localV4(StringBuilder b, Store.Settings s, String dns, String udp, String quic) {
         b.append("run iptables -w -t nat -N ").append(CH_LOCAL).append("\n");
         ret(b, CH_LOCAL, "-m mark --mark " + XRAY_MARK + "/0xffffffff");
-        dnsLocalTcp(b, CH_LOCAL, dns);
         ret(b, CH_LOCAL, "-m owner --uid-owner $UID_APP");
         ret(b, CH_LOCAL, "-m owner --uid-owner 0");
+        /* 53 必须排在 uid 豁免之后：App 自己的 bootstrap DNS（以及 root shell 的解析）
+         * 要能出真实网络，否则一旦劫持就是自环。 */
+        dnsLocalTcp(b, CH_LOCAL, dns);
         ret(b, CH_LOCAL, "-p tcp --dport $RDPORT");
         ret(b, CH_LOCAL, "-p tcp --dport $TPPORT");
         for (String n : V4_NEVER) ret(b, CH_LOCAL, "-d " + n);
@@ -207,19 +248,44 @@ public class Root {
         if (s.bypassPrivate) for (String n : V4_PRIVATE) ret(b, CH_LOCAL, "-d " + n);
         redirect(b, CH_LOCAL, "");
         hook(b, "iptables -w -t nat", "OUTPUT", CH_LOCAL);
+        localBlockV4(b, s, udp, quic, dns);
+    }
+
+    /** 本机「禁用」不再静默丢：filter 里回一个 ICMP/TA 拒绝，客户端立刻知道失败了。
+     *  静默丢的表现是「转圈十秒然后超时」，用户只会以为网络坏了。
+     *  豁免抄 nat 那份（mark 255 / App uid / root uid / 私网 / 旁路网卡），
+     *  否则 App 自己和 xray 的回程也会被这条链打回去。 */
+    private static void localBlockV4(StringBuilder b, Store.Settings s, String udp, String quic, String dns) {
+        boolean any = block(udp) || block(quic) || block(dns);
+        if (!any) return;
+        b.append("run iptables -w -t filter -N ").append(CH_LOCAL_BLOCK).append("\n");
+        fw(b, "-A", "-m mark --mark " + XRAY_MARK + "/0xffffffff -j RETURN");
+        fw(b, "-A", "-m owner --uid-owner $UID_APP -j RETURN");
+        fw(b, "-A", "-m owner --uid-owner 0 -j RETURN");
+        for (String n : V4_NEVER) fw(b, "-A", "-d " + n + " -j RETURN");
+        for (String i : s.bypassIfs) fw(b, "-A", "-o " + i + " -j RETURN");
+        if (s.bypassPrivate) for (String n : V4_PRIVATE) fw(b, "-A", "-d " + n + " -j RETURN");
+        /* 53 在 nat 里已经 RETURN（block 时不再 REDIRECT），这里才看得到原始 dport */
+        if (block(dns)) {
+            fw(b, "-A", "-p tcp --dport 53 -j REJECT --reject-with tcp-reset");
+            fw(b, "-A", "-p udp --dport 53 -j REJECT --reject-with icmp-port-unreachable");
+        }
+        if (block(quic)) fw(b, "-A", "-p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable");
+        if (block(udp)) fw(b, "-A", "-p udp -j REJECT --reject-with icmp-port-unreachable");
+        b.append("run iptables -w -t filter -I OUTPUT 1 -j ").append(CH_LOCAL_BLOCK).append("\n");
     }
 
     private static void localUdpV4(StringBuilder b, Store.Settings s, String udp, String quic, String dns) {
         b.append("run iptables -w -t mangle -N ").append(CH_UDP).append("\n");
         ret(b, CH_UDP, "-m mark --mark " + XRAY_MARK + "/0xffffffff");
-        udpLocal(b, CH_UDP, "-p udp --dport 53", dns);
         ret(b, CH_UDP, "-m owner --uid-owner $UID_APP");
         ret(b, CH_UDP, "-m owner --uid-owner 0");
+        udpLocalV4(b, CH_UDP, "-p udp --dport 53", dns);
         for (String n : V4_NEVER) ret(b, CH_UDP, "-d " + n);
         for (String i : s.bypassIfs) ret(b, CH_UDP, "-o " + i);
         if (s.bypassPrivate) for (String n : V4_PRIVATE) ret(b, CH_UDP, "-d " + n);
-        udpLocal(b, CH_UDP, "-p udp --dport 443", quic);
-        udpLocal(b, CH_UDP, "-p udp", udp);
+        udpLocalV4(b, CH_UDP, "-p udp --dport 443", quic);
+        udpLocalV4(b, CH_UDP, "-p udp", udp);
         hook(b, "iptables -w -t mangle", "OUTPUT", CH_UDP);
     }
 
@@ -313,9 +379,10 @@ public class Root {
     /* --------------------------------------------------------------- policies */
 
     private static void dnsLocalTcp(StringBuilder b, String chain, String policy) {
-        /* nat is not a filtering table: both proxy and block hand TCP DNS to
-         * xray (redirect-in). xray's port-53 route then answers or blackholes it. */
-        if (proxy(policy) || block(policy)) redirect(b, chain, "--dport 53");
+        /* nat is not a filtering table: proxy hands TCP DNS to xray (redirect-in);
+         * block 时这里必须 RETURN —— 否则包被 REDIRECT 改写了 dport，
+         * filter 里的「53 → REJECT」就再也匹配不到原始的 53。 */
+        if (proxy(policy)) redirect(b, chain, "--dport 53");
         else ret(b, chain, "-p tcp --dport 53");
     }
 
@@ -349,6 +416,13 @@ public class Root {
         if (proxy(policy)) { mark(b, chain, match); ret(b, chain, match); }
         else if (block(policy)) drop(b, chain, match);
         else ret(b, chain, match);
+    }
+
+    /** v4 本机版：禁用交给 filter 的 REJECT 链，mangle 里不加任何规则。
+     *  同一条策略在 v6 上仍是 DROP —— ip6tables 的 mangle 一样不能 REJECT。 */
+    private static void udpLocalV4(StringBuilder b, String chain, String match, String policy) {
+        if (proxy(policy)) { mark(b, chain, match); ret(b, chain, match); }
+        else if (direct(policy)) ret(b, chain, match);
     }
 
     /** Forward UDP policy: proxy uses TPROXY, block drops, direct returns. */
@@ -414,17 +488,24 @@ public class Root {
                 .append(c.length() == 0 ? "" : " " + c).append(" -j DROP\n");
     }
 
+    /** filter 表专用（cmd() 只认 nat/mangle）：op 是 -A / -I */
+    private static void fw(StringBuilder b, String op, String rule) {
+        b.append("run iptables -w -t filter ").append(op).append(' ').append(CH_LOCAL_BLOCK)
+                .append(' ').append(rule).append('\n');
+    }
+
     private static void hook(StringBuilder b, String command, String where, String chain) {
         b.append("run ").append(command).append(" -A ").append(where).append(" -j ").append(chain).append("\n");
     }
 
     private static void verify(StringBuilder b, boolean local, boolean forward, boolean needV6,
                                boolean proxyV6, boolean dnsProxy, boolean proxyUdp,
-                               boolean route4, boolean route6) {
+                               boolean route4, boolean route6, boolean localBlock) {
         if (local) {
             b.append("iptables -w -t nat -C OUTPUT -j ").append(CH_LOCAL).append(" || FAILED=1\n");
             b.append("iptables -w -t mangle -C OUTPUT -j ").append(CH_UDP).append(" || FAILED=1\n");
             if (proxyUdp) b.append("iptables -w -t mangle -C PREROUTING -j ").append(CH_LOOP).append(" || FAILED=1\n");
+            if (localBlock) b.append("iptables -w -t filter -C OUTPUT -j ").append(CH_LOCAL_BLOCK).append(" || FAILED=1\n");
         }
         if (forward) {
             b.append("iptables -w -t nat -C PREROUTING -j ").append(CH_PRE).append(" || FAILED=1\n");
@@ -470,6 +551,9 @@ public class Root {
         b.append("ip6tables -w -t filter -D FORWARD -j ").append(CH6_FWD).append(" 2>/dev/null\n");
         b.append("ip6tables -w -t filter -F ").append(CH6_FWD).append(" 2>/dev/null\n");
         b.append("ip6tables -w -t filter -X ").append(CH6_FWD).append(" 2>/dev/null\n");
+        b.append("iptables -w -t filter -D OUTPUT -j ").append(CH_LOCAL_BLOCK).append(" 2>/dev/null\n");
+        b.append("iptables -w -t filter -F ").append(CH_LOCAL_BLOCK).append(" 2>/dev/null\n");
+        b.append("iptables -w -t filter -X ").append(CH_LOCAL_BLOCK).append(" 2>/dev/null\n");
     }
 
     public static String cleanupScript() {
@@ -484,11 +568,14 @@ public class Root {
         b.append("ip rule show | grep -q 'fwmark 0x1.*lookup 100' && CLEAN=0\n");
         b.append("ip -6 rule show | grep -q 'fwmark 0x1.*lookup 100' && CLEAN=0\n");
         b.append("ip6tables -w -t filter -S ").append(CH6_FWD).append(" 2>/dev/null | grep -q . && CLEAN=0\n");
+        b.append("iptables -w -t filter -S ").append(CH_LOCAL_BLOCK).append(" 2>/dev/null | grep -q . && CLEAN=0\n");
         b.append("[ \"$CLEAN\" -eq 1 ] && echo ROOT_CLEANED || echo ROOT_CLEAN_FAILED\n");
         return b.toString();
     }
 
     public static volatile String lastWarn = "";
+    /** 最近一次成功下发后，规则网卡与实际默认路由的对账结果 */
+    public static volatile EnvCheck.V lastEnv;
     private static long appliedGeneration;
 
     public static synchronized boolean owns(long generation) {
@@ -518,6 +605,7 @@ public class Root {
         if (out == null) out = "";
         if (out.contains("ROOT_APPLIED") && !out.contains("ROOT_RULE_FAILED")) {
             appliedGeneration = generation;
+            lastEnv = EnvCheck.parse(out);
             return null;
         }
         File clean = new File(c.getFilesDir(), "clean.sh");
@@ -541,7 +629,9 @@ public class Root {
             fos.flush();
             fos.close();
             String out = Bin.runAndRead(20000L, "su", "-c", "sh " + f.getAbsolutePath());
-            return out != null && out.contains("ROOT_CLEANED") && !out.contains("ROOT_CLEAN_FAILED");
+            boolean ok = out != null && out.contains("ROOT_CLEANED") && !out.contains("ROOT_CLEAN_FAILED");
+            if (ok) lastEnv = null;
+            return ok;
         } catch (Exception e) {
             return false;
         }

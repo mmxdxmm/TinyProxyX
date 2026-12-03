@@ -32,8 +32,19 @@ public class Ini {
     /** 界面语义：是否注入模板 = 非直连。真值由 parse 从 http_direct/https_direct 推出来 */
     public boolean httpDispose = true;
     public boolean httpsDispose = true;
-    /** 旧字段，已经没有「明文塞进 https 网关」这种接管了，保留只为读老配置 */
+    /** 旧字段，已经没有「明文塞进 https 网关」这种接管了，保留只为读老配置。
+     *  2.0.4 起不再写盘，读到只留一句提示（{@link #compatNote}）。 */
+    @Deprecated
     public boolean httpFallbackHttps = false;
+
+    /** 读老配置时遇到的废弃键，交给调用方决定要不要写进日志 */
+    public String compatNote = "";
+
+    /** 一个槽到底怎么走。这张枚举就是「卡片上写的」和「InjectServer 真走的」之间唯一的那层。
+     *  DIRECT：这一槽不参与，目标由内核直连（走真实网络）；
+     *  INJECT：经网关 + 模板替换请求行；RAW：经网关、原样转发；
+     *  VIA_HTTPS：http 槽没填网关，80 端口交给 https 槽发 CONNECT（只有 http 槽可能取这个值）。 */
+    public enum SlotMode { INJECT, RAW, DIRECT, VIA_HTTPS }
     /** 模板被网关拒绝时是否自动改用普通 CONNECT；默认关：让配置错误暴露出来 */
     public boolean injectFallback = false;
 
@@ -109,7 +120,18 @@ public class Ini {
         c.httpsOn = on(v(kv, "https_connect"), true);
         c.httpsDirect = on(v(kv, "https_direct"), false);
         c.httpsDispose = !c.httpsDirect;
+        /* 新键优先：http_mode / https_mode 是 2.0.4 起写盘的「意图」。
+         * 值不认识就静默回落老键（拼错一个字母不该让整条配置炸掉）。
+         * 落到老字段而不是另存一份 mode，是为了让执行链（InjectServer）和界面读到的
+         * 永远是同一组字段 —— 一处算、别处读，才不会像 2.0.3 那样显示和行为各走一套。 */
+        c.compatNote = applyMode(c, true, v(kv, "http_mode")) ? c.compatNote
+                : badMode(c, "http_mode", v(kv, "http_mode"));
+        c.compatNote = applyMode(c, false, v(kv, "https_mode")) ? c.compatNote
+                : badMode(c, "https_mode", v(kv, "https_mode"));
         c.httpFallbackHttps = on(v(kv, "http_fallback"), false);
+        if (v(kv, "http_fallback") != null) {
+            c.compatNote = "http_fallback 已废弃（明文塞进 https 网关的接管早就不做了），按原值忽略";
+        }
         c.injectFallback = on(v(kv, "inject_fallback"), false);
         c.dnsTcp = str(v(kv, "dns_tcp"), "http");
         c.dnsUrl = str(v(kv, "dns_url"), "");
@@ -194,16 +216,67 @@ public class Ini {
         return s.equals("on") || s.equals("true") || s.equals("1") || s.equals("yes");
     }
 
+    /* --------------------------------------------------------- 新键 → 老字段 */
+
+    /** 把 http_mode/https_mode 落回老字段，返回 false 表示值不认识（调用方记一句回落提示）。
+     *  新键只是「意图」，执行链只认老字段；两者落成同一组字段，才不会出现显示一套、跑一套。 */
+    private static boolean applyMode(Ini c, boolean http, String raw) {
+        if (raw == null || raw.length() == 0) return true;
+        String m = raw.trim().toLowerCase().replace('_', '-');
+        if (http) {
+            if (m.equals("inject")) { c.httpOn = true; c.httpDirect = false; return true; }
+            if (m.equals("raw")) { c.httpOn = true; c.httpDirect = false; c.httpFirst = ""; return true; }
+            if (m.equals("direct")) { c.httpOn = false; return true; }
+            if (m.equals("via-https") || m.equals("viahttps")) {
+                c.httpOn = true; c.httpDirect = false; c.httpIp = "";
+                return true;
+            }
+            return false;
+        }
+        if (m.equals("inject")) { c.httpsOn = true; c.httpsDirect = false; return true; }
+        if (m.equals("raw")) { c.httpsOn = true; c.httpsDirect = false; c.httpsFirst = ""; return true; }
+        if (m.equals("direct")) { c.httpsOn = false; return true; }
+        return false;
+    }
+
+    private static String badMode(Ini c, String key, String raw) {
+        String note = key + " 取值「" + (raw == null ? "" : raw.trim()) + "」不认识，已按老键推导";
+        return c.compatNote.length() == 0 ? note : c.compatNote + "；" + note;
+    }
+
+    /** 枚举 → 写盘用的字符串 */
+    public static String modeKey(SlotMode m) {
+        switch (m) {
+            case INJECT: return "inject";
+            case RAW: return "raw";
+            case DIRECT: return "direct";
+            default: return "via-https";
+        }
+    }
+
     public String dump() {
         StringBuilder b = new StringBuilder();
         b.append("listen_port=").append(listenPort).append(";\n");
         b.append("local_ip=").append(localIp).append(";\n\n");
+        /* 新键写在各自键组第一行；老键按字段原样写。
+         * 不能再按投影写老键：http_ip 空 + https 暂无网关时投影是 DIRECT，
+         * 写成 http_others=off 就把「借槽等网关」的意图永久抹掉了，之后补上
+         * https_ip 也不会再接管。direct 的两种老写法也因此各自保留。 */
+        SlotMode hm = httpDeclaredMode();
+        SlotMode sm = httpsMode();
+        b.append("http_mode=").append(modeKey(hm)).append(";\n");
         b.append("http_others=").append(httpOn ? "on" : "off").append(";\n");
         b.append("http_direct=").append(httpDirect ? "on" : "off").append(";\n");
         b.append("http_ip=").append(httpIp).append(";\n");
         b.append("http_port=").append(httpPort).append(";\n");
         b.append("http_del=\"").append(httpDel).append("\";\n");
         b.append("http_first=\"").append(escape(httpFirst)).append("\";\n\n");
+        /* https 没有「借槽」态：direct 的三种成因（关、direct=on、ip 空）
+         * 用 https_mode=direct 写都会把 https_connect 改回 off，所以 direct 不落新键，
+         * 让老键原样保留。inject/raw 的字段与新键一一对应，照写。 */
+        if (sm == SlotMode.INJECT || sm == SlotMode.RAW) {
+            b.append("https_mode=").append(modeKey(sm)).append(";\n");
+        }
         b.append("https_connect=").append(httpsOn ? "on" : "off").append(";\n");
         b.append("https_direct=").append(httpsDirect ? "on" : "off").append(";\n");
         b.append("https_ip=").append(httpsIp).append(";\n");
@@ -221,12 +294,84 @@ public class Ini {
     }
 
     public String summary() {
-        StringBuilder b = new StringBuilder();
-        b.append("HTTP ").append(httpDispose ? "注入" : "直连");
-        if (httpIp.length() > 0) b.append(" → ").append(httpIp).append(':').append(httpPort);
-        b.append("  ·  HTTPS ").append(httpsDispose ? "注入" : "直连");
-        if (httpsIp.length() > 0) b.append(" → ").append(httpsIp).append(':').append(httpsPort);
-        return b.toString();
+        return "HTTP " + httpLabel() + "  ·  HTTPS " + httpsLabel();
+    }
+
+    /* ------------------------------------------------------------ 卡片上的去向 */
+
+    /* 下面这几个方法是「配置卡」上那两行的唯一真源，取值与 InjectServer 的分派表逐格
+     * 一致（InjectServer 的 USE / GW / PATH 三张表）。
+     * 为什么不让 UI 自己推：2.0.3 之前 injectSummary 另写了一套 if，于是
+     *   · http_ip 空（实际交给 https 槽发 CONNECT）被显示成「跟随目标:80」；
+     *   · http_others=off（实际 80 端口直连目标）被显示成「· 关闭」；
+     *   · 只要 http_first 非空就写「· 注入」，可 http_ip 空时那个模板根本用不上。
+     * 显示和行为各写一套，必然漂移 —— 现在只有一处算。 */
+
+    /** 配置里声明的槽行为，不看 https 槽有没有网关。dump 必须用它：
+     *  「借槽等网关」是一种配置意图，不能因为当下没网关就写成 direct。 */
+    public SlotMode httpDeclaredMode() {
+        if (!httpOn || httpDirect) return SlotMode.DIRECT;
+        if (httpIp.length() == 0) return SlotMode.VIA_HTTPS;
+        return httpFirst.length() == 0 ? SlotMode.RAW : SlotMode.INJECT;
+    }
+
+    /** 80 端口实际往哪走。只有这一槽可能 VIA_HTTPS。 */
+    public SlotMode httpMode() {
+        SlotMode declared = httpDeclaredMode();
+        if (declared != SlotMode.VIA_HTTPS) return declared;
+        /* 交给 https 槽 ≠ 一定走网关：InjectServer 的 GW[1] 还要求
+         * https_connect=on、https_direct=off、https_ip 非空，缺一样 PATH 仍是 0（直连）。
+         * 标签必须按这个结果说，否则又回到「显示接管、实际直连」。 */
+        return httpsMode() == SlotMode.DIRECT ? SlotMode.DIRECT : SlotMode.VIA_HTTPS;
+    }
+
+    /** 443 及其它端口实际往哪走。https 槽没有「借槽」出口，空 ip 就是直连。 */
+    public SlotMode httpsMode() {
+        if (!httpsOn || httpsDirect || httpsIp.length() == 0) return SlotMode.DIRECT;
+        return httpsFirst.length() == 0 ? SlotMode.RAW : SlotMode.INJECT;
+    }
+
+    public String httpLabel() {
+        switch (httpMode()) {
+            case INJECT:
+                return httpIp + ":" + httpPort + " · 注入 http_first";
+            case RAW:
+                return httpIp + ":" + httpPort + " · 原样转发（模板为空）";
+            case VIA_HTTPS:
+                return "由 https 接管 → " + httpsIp + ":" + httpsPort + " · "
+                        + (httpsFirst.length() > 0 ? "https_first" : "裸 CONNECT");
+            default:
+                return "直连目标 · " + httpDirectReason() + "（走真实网络）";
+        }
+    }
+
+    private String httpDirectReason() {
+        if (!httpOn) return "http_others=off";
+        if (httpDirect) return "http_direct=on";
+        return "http_ip 未填且 https 槽无网关";
+    }
+
+    public String httpsLabel() {
+        switch (httpsMode()) {
+            case INJECT:
+                return httpsIp + ":" + httpsPort + " · 注入 https_first";
+            case RAW:
+                return httpsIp + ":" + httpsPort + " · 原样转发（模板为空）";
+            default:
+                return "直连目标 · " + (!httpsOn ? "https_connect=off"
+                        : httpsDirect ? "https_direct=on" : "https_ip 未填") + "（走真实网络）";
+        }
+    }
+
+    /** 模式行说的是「80 端口和 443 端口什么关系」，不再读那个已经没人用的 http_fallback */
+    public String modeLabel() {
+        if (httpMode() == SlotMode.VIA_HTTPS) return "80 端口由 https 槽接管";
+        /* 配置上交给了 https、但那一槽没有可用网关：实际直连，别把「配置关系」
+         * 说成「正在接管」，也别抹成互不相干。 */
+        if (httpOn && !httpDirect && httpIp.length() == 0) {
+            return "80 端口交给 https 槽（当前无网关，实际直连）";
+        }
+        return "http / https 各自独立";
     }
 
     public boolean hasTemplate() {

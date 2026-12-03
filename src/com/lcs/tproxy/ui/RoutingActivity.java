@@ -309,7 +309,7 @@ public class RoutingActivity extends Activity {
     static final String[] V6_KEYS = {Profile.V6_PROXY, Profile.V6_BLOCK, Profile.V6_DIRECT};
     static final String[] V6_NAMES = {
             "直送链路（最后一跳有 IPv6 出口）",
-            "送入黑洞（最后一跳没有 IPv6）",
+            "禁用（静默丢弃）",
             "完全不接管（v6 直连，会漏）"};
 
     static String v6Name(String key) {
@@ -320,15 +320,16 @@ public class RoutingActivity extends Activity {
     static final String V6_HELP =
             "直送链路：v6 和 v4 一样进隧道。最后一跳（链路里唯一会真正拨号到目标的那一跳）有 v6 出口时，"
             .concat("图片 / 直播那些双栈 CDN 的 v6 分片才走得通；它没有 v6 时这些连接会失败，但不会漏真实地址。\n\n")
-            .concat("送入黑洞：v6 全部丢掉。热点模式直接在内核 DROP（SYN 没人应答，应用约 250ms 就回落 v4）；")
-            .concat("VPN 模式走 xray 黑洞。纯 v6 的应用（部分直播 / 图片源）会失效。\n\n")
+            .concat("禁用：v6 包静默丢掉，不回 RST 也不回 ICMP。TCP 会按系统节奏重试到超时，")
+            .concat("UDP / QUIC 也要等自己的超时，部分 App 会转圈很久才回落 v4。")
+            .concat("纯 v6 的应用（部分直播 / 图片源）会失效。\n\n")
             .concat("完全不接管：v6 直接走系统网络，真实地址会暴露给对端 —— 这是旧版代理的做法，")
             .concat("只在明确不要防漏时选。");
 
     static final String APN_HELP =
             "更彻底的办法在系统里：设置 → 移动网络 → 接入点(APN) → 把「APN 协议」和「APN 漫游协议」"
             .concat("都改成 IPv4。这样手机和它带的热点设备都拿不到 v6 地址，应用一拨号就收到 ENETUNREACH，")
-            .concat("立刻回落 v4 —— 比黑洞更干净，连重试都不会有。代价是只对蜂窝生效，")
+            .concat("立刻回落 v4 —— 比静默丢弃更干净，连重试都不会有。代价是只对蜂窝生效，")
             .concat("WiFi 下 v6 由路由器发，得在路由器上关。");
 
 }
