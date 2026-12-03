@@ -262,7 +262,10 @@ public class InjectServer {
     public int start(int preferred) throws IOException {
         ServerSocket s = new ServerSocket();
         s.setReuseAddress(true);
-        s.bind(new InetSocketAddress("127.0.0.1", preferred > 0 ? preferred : 0), 128);
+        /* accept 队列按最大工作线程数给：200 条并发连接同时进来时，128 的队列会在
+         * TCP 握手阶段就把多出来的连接拒掉，线程池根本还没机会接客。backlog 只是
+         * 内核排队上限，不改变端口、协议、线程模型或每条连接的处理逻辑。 */
+        s.bind(new InetSocketAddress("127.0.0.1", preferred > 0 ? preferred : 0), MAX_WORKERS);
         socket = s;
         port = s.getLocalPort();
         pool = newPool();

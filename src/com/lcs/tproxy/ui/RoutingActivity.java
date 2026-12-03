@@ -110,7 +110,8 @@ public class RoutingActivity extends Activity {
         LinearLayout traffic = Ui.card(this);
         traffic.addView(Ui.label(this, "UDP / QUIC / DNS"));
         traffic.addView(Ui.text(this,
-                "三态：禁用=丢包；代理=进 xray；直连=明确允许走物理网络。"
+                "三态：禁用=回拒绝码（TCP RST / UDP ICMP 不可达）；代理=进 xray；"
+                        + "直连=明确允许走物理网络。"
                         + "默认 UDP 与 QUIC 禁用、DNS 代理，不会偷跑。\n"
                         + "代理是否可用取决于链路首跳是否支持 UDP/DoH；失败会明确报错，"
                         + "不会自动改成直连。\n"
@@ -301,15 +302,15 @@ public class RoutingActivity extends Activity {
     }
 
     static final String[] POLICY_KEYS = {Profile.UDP_BLOCK, Profile.UDP_PROXY, Profile.UDP_DIRECT};
-    static final String[] UDP_NAMES = {"禁用（DROP）", "代理（TPROXY）", "直连（会跑真实流量）"};
-    static final String[] QUIC_NAMES = {"禁用（DROP）", "代理（TPROXY）", "直连（会跑真实流量）"};
-    static final String[] DNS_NAMES = {"禁用（DROP）", "代理（xray 解析）", "直连（系统 DNS）"};
+    static final String[] UDP_NAMES = {"禁用（回拒绝码）", "代理（TPROXY）", "直连（会跑真实流量）"};
+    static final String[] QUIC_NAMES = {"禁用（回拒绝码）", "代理（TPROXY）", "直连（会跑真实流量）"};
+    static final String[] DNS_NAMES = {"禁用（回拒绝码）", "代理（xray 解析）", "直连（系统 DNS）"};
 
     /** IPv6 三选一：和 VPN / 热点两种模式共用同一套语义，不再有第二个开关 */
     static final String[] V6_KEYS = {Profile.V6_PROXY, Profile.V6_BLOCK, Profile.V6_DIRECT};
     static final String[] V6_NAMES = {
             "直送链路（最后一跳有 IPv6 出口）",
-            "禁用（静默丢弃）",
+            "禁用（回拒绝码，ICMPv6 放行）",
             "完全不接管（v6 直连，会漏）"};
 
     static String v6Name(String key) {
@@ -320,8 +321,8 @@ public class RoutingActivity extends Activity {
     static final String V6_HELP =
             "直送链路：v6 和 v4 一样进隧道。最后一跳（链路里唯一会真正拨号到目标的那一跳）有 v6 出口时，"
             .concat("图片 / 直播那些双栈 CDN 的 v6 分片才走得通；它没有 v6 时这些连接会失败，但不会漏真实地址。\n\n")
-            .concat("禁用：v6 包静默丢掉，不回 RST 也不回 ICMP。TCP 会按系统节奏重试到超时，")
-            .concat("UDP / QUIC 也要等自己的超时，部分 App 会转圈很久才回落 v4。")
+            .concat("禁用：TCP 回 RST、UDP / QUIC 回 ICMPv6 端口不可达，ICMPv6（RA / NS / NA 等）放行。")
+            .concat("App 会立刻知道连接被拒绝，不会一直转圈；只有内核不支持 REJECT 时才会降级为静默丢弃（见本页提示）。")
             .concat("纯 v6 的应用（部分直播 / 图片源）会失效。\n\n")
             .concat("完全不接管：v6 直接走系统网络，真实地址会暴露给对端 —— 这是旧版代理的做法，")
             .concat("只在明确不要防漏时选。");
@@ -329,7 +330,7 @@ public class RoutingActivity extends Activity {
     static final String APN_HELP =
             "更彻底的办法在系统里：设置 → 移动网络 → 接入点(APN) → 把「APN 协议」和「APN 漫游协议」"
             .concat("都改成 IPv4。这样手机和它带的热点设备都拿不到 v6 地址，应用一拨号就收到 ENETUNREACH，")
-            .concat("立刻回落 v4 —— 比静默丢弃更干净，连重试都不会有。代价是只对蜂窝生效，")
+            .concat("立刻回落 v4 —— 比逐包回拒绝码更干净，连重试都不会有。代价是只对蜂窝生效，")
             .concat("WiFi 下 v6 由路由器发，得在路由器上关。");
 
 }

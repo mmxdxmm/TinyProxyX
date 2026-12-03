@@ -1,9 +1,20 @@
-TinyProxy X 2.0.5
+TinyProxy X 2.0.6
 
 最低 Android 8.0 / API 26，目标 API 34，arm64-v8a。
 构建：Windows 运行 build.ps1；Linux/macOS 运行 build.sh（同一套 aapt2 + javac
 --release 11 + d8 + zipalign + apksigner，工具链默认 /root/android-sdk 或
 ANDROID_SDK_ROOT 指向的目录）。
+
+【2.0.6：注入并发握手修复与路由页文案补齐】
+
+- 注入模式的 accept 队列从 128 对齐到 MAX_WORKERS（512）。
+  200 条并发 CONNECT 不再在 TCP 握手阶段被内核拒绝；只改队列上限，
+  端口、协议、线程模型与单连接处理都不变。
+- 路由页「禁用」文案与 2.0.5 的 filter REJECT 语义对齐：
+  TCP 回 RST，UDP/QUIC/DNS 回 ICMP 端口不可达，IPv6 的 ICMPv6
+  （ND/RA/RS）放行；只有内核不支持 REJECT 时才降级为静默丢弃。
+- 2.0.5 的 root 策略脚本未改动；真机项（热点 IPv6 REJECT 计数）
+  仍未验证。版本号升到 2.0.6 / versionCode 63。
 
 【2.0.5：策略语义统一——拒绝只进 filter，iptables 三条链各司其职】
 

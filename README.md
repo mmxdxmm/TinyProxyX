@@ -6,7 +6,7 @@
 - 包名：`com.lcs.tproxy`
 - 最低系统：Android 8.0（API 26），目标 API 34
 - 架构：`arm64-v8a`
-- 当前版本：**2.0.5**（versionCode 62）
+- 当前版本：**2.0.6**（versionCode 63）
 
 ## 功能
 
@@ -25,8 +25,8 @@
 ## 下载
 
 - 最新版本：[Releases](https://github.com/mmxdxmm/TinyProxyX/releases/latest)
-- 仓库内副本：[`release/TinyProxyX-2.0.5.apk`](release/TinyProxyX-2.0.5.apk)（16 MB）
-- SHA-256：`D519F61AE0680DA6E2F79DDB508E90E364E4F03E4BD42B8F20F7E107C4D5DF00`
+- 仓库内副本：[`release/TinyProxyX-2.0.6.apk`](release/TinyProxyX-2.0.6.apk)（16 MB）
+- SHA-256：`3758472714F59DA0DF458D198C274915C26EF0C9865FB71960B7477BA7B2EB19`
 - 签名证书 SHA-256：`f8766faafdb62fdf43be18f2ffe83d53647887508aefb8e0a00524943d5aa504`
   （与 1.5.6 起各版本同一张证书，可直接覆盖安装）
 
@@ -49,7 +49,7 @@
 ```bash
 export ANDROID_SDK_ROOT=/path/to/android-sdk   # 目录下要有 platforms/android-34 和 build-tools/34.0.0
 bash build.sh
-# 产物：build/TinyProxyX-2.0.5.apk
+# 产物：build/TinyProxyX-2.0.6.apk
 ```
 
 Windows 用 `build.ps1`（同一套流程，工具链路径按本机改，可用 `TPX_WORKSPACE` / `TPX_STAGE` 覆盖）。
@@ -80,6 +80,8 @@ bash test/run.sh
 ## 版本与更新日志
 
 见 [`说明.txt`](说明.txt)，按版本从新到旧记录每个改动的现象、根因和验证方式。
+
+2.0.6 修的是注入模式 200 并发时在 TCP 握手阶段被拒：accept 队列从 128 对齐到 `MAX_WORKERS`（512），只改队列上限，端口、协议、线程模型与单连接处理都不变；同时把路由页「禁用」文案补成 2.0.5 的 filter REJECT 语义——TCP 回 RST、UDP 回 ICMP 不可达、ICMPv6 放行，只有内核不支持 REJECT 时才降级为丢包。2.0.5 的 root 策略脚本未改。
 
 2.0.5 统一了「禁用」策略的语义：mangle 只分流、nat 只重定向、拒绝一律进 filter；热点 IPv4/IPv6 的禁用都改成 filter 里主动 REJECT（ICMPv6 放行），热点晚起的网卡会自动重下规则；mark 1 首条豁免、DNS 排在私网豁免之后，REJECT 不可用时降级为 DROP 并如实提示，不再转圈。
 
