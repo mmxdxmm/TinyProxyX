@@ -286,15 +286,6 @@ public class Node {
         return s;
     }
 
-    /** @deprecated 文案统一由 {@link com.lcs.tproxy.inject.Ini#httpLabel()} 出；
-     *  留着旧签名只为外部调用不断，新代码别再走这里。 */
-    @Deprecated
-    private static String slotText(boolean on, boolean direct, String ip, int port, String first) {
-        if (!on) return "关";
-        if (direct || ip == null || ip.length() == 0) return "直连";
-        return ip + ":" + port + (first != null && first.length() > 0 ? " 注入" : " 转发");
-    }
-
     /** 节点配置指纹：只覆盖会改变出站行为的字段。用于启动时发现「列表里的节点变了」。 */
     public String fingerprint() {
         StringBuilder b = new StringBuilder(96);

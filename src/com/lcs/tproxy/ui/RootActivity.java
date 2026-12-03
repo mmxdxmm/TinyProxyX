@@ -165,7 +165,7 @@ public class RootActivity extends Activity {
         modeView = Ui.text(this, "", 13.5f, Ui.INK);
         mode.addView(modeView);
         mode.addView(Ui.text(this, "IPv4：本机与转发的 TCP 走 REDIRECT；UDP 按策略处理。\n"
-                + "IPv6：走 mangle TPROXY；「禁用」是静默丢弃，部分 App 会等到超时。\n"
+                + "IPv6：走 mangle TPROXY；「禁用」在 filter 回拒绝码，ICMPv6 放行。\n"
                 + "UDP、QUIC 443、DNS 的「禁用/代理/直连」在「路由」页分别选择；"
                 + "默认 UDP/QUIC 禁用、DNS 代理，不会自动直连。",
                 11.5f, Ui.MUTED));
@@ -277,7 +277,7 @@ public class RootActivity extends Activity {
                 android.os.Process.myUid(), v6Mode());
         String err = Root.apply(this, script, 0);
         /* rootArmed 是运行态标记（下次启动兜底清理用），不是这一页的配置草稿 */
-        Store.I.settings.rootArmed = err == null;
+        Store.I.settings.rootArmed = err == null || err.contains("规则清理失败");
         Store.I.save();
         return err;
     }
@@ -295,7 +295,7 @@ public class RootActivity extends Activity {
 
     private static String v6Text() {
         String m = v6Mode();
-        if (Profile.V6_BLOCK.equals(m)) return "静默丢弃（部分 App 会等到超时）";
+        if (Profile.V6_BLOCK.equals(m)) return "拒绝 TCP/UDP（ICMPv6 放行）";
         if (Profile.V6_DIRECT.equals(m)) return "直连（会漏）";
         return "直送链路";
     }
@@ -346,6 +346,9 @@ public class RootActivity extends Activity {
             modeView.setTextColor(Ui.DANGER);
         } else {
             modeView.setTextColor(Ui.MUTED);
+        }
+        if (Root.lastRejectDowngraded) {
+            modeView.setText(modeView.getText() + "\n⚠ 内核不支持 REJECT，禁用已降级为 DROP，部分 App 会等到超时");
         }
 
         List<Root.Iface> hot = Root.interfaces();

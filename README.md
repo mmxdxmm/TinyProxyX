@@ -6,7 +6,7 @@
 - 包名：`com.lcs.tproxy`
 - 最低系统：Android 8.0（API 26），目标 API 34
 - 架构：`arm64-v8a`
-- 当前版本：**2.0.4**（versionCode 61）
+- 当前版本：**2.0.5**（versionCode 62）
 
 ## 功能
 
@@ -25,8 +25,8 @@
 ## 下载
 
 - 最新版本：[Releases](https://github.com/mmxdxmm/TinyProxyX/releases/latest)
-- 仓库内副本：[`release/TinyProxyX-2.0.4.apk`](release/TinyProxyX-2.0.4.apk)（16 MB）
-- SHA-256：`3F2F13B391AFE98D7236E4EF81422AD7229A819DBBA88B799D933B039478D877`
+- 仓库内副本：[`release/TinyProxyX-2.0.5.apk`](release/TinyProxyX-2.0.5.apk)（16 MB）
+- SHA-256：`D519F61AE0680DA6E2F79DDB508E90E364E4F03E4BD42B8F20F7E107C4D5DF00`
 - 签名证书 SHA-256：`f8766faafdb62fdf43be18f2ffe83d53647887508aefb8e0a00524943d5aa504`
   （与 1.5.6 起各版本同一张证书，可直接覆盖安装）
 
@@ -49,7 +49,7 @@
 ```bash
 export ANDROID_SDK_ROOT=/path/to/android-sdk   # 目录下要有 platforms/android-34 和 build-tools/34.0.0
 bash build.sh
-# 产物：build/TinyProxyX-2.0.3.apk
+# 产物：build/TinyProxyX-2.0.5.apk
 ```
 
 Windows 用 `build.ps1`（同一套流程，工具链路径按本机改，可用 `TPX_WORKSPACE` / `TPX_STAGE` 覆盖）。
@@ -80,6 +80,8 @@ bash test/run.sh
 ## 版本与更新日志
 
 见 [`说明.txt`](说明.txt)，按版本从新到旧记录每个改动的现象、根因和验证方式。
+
+2.0.5 统一了「禁用」策略的语义：mangle 只分流、nat 只重定向、拒绝一律进 filter；热点 IPv4/IPv6 的禁用都改成 filter 里主动 REJECT（ICMPv6 放行），热点晚起的网卡会自动重下规则；mark 1 首条豁免、DNS 排在私网豁免之后，REJECT 不可用时降级为 DROP 并如实提示，不再转圈。
 
 2.0.4 修的是热点模式「界面说接管了、设备却上不了网」：槽行为收敛成四态并新增 `http_mode/https_mode`（双写老键），编辑页加槽行为选择器；root 规则回显网卡并对账，本机 IPv4 的禁用从静默丢包改成 filter 主动 REJECT；`dnsHijack/rootUdp` 补成真正的总开关（QUIC 仍独立），并删掉从未被读取的 `rootIpv6`。IPv6「禁用」仍是无回包的静默丢弃，文案已改成「部分 App 会等到超时」。
 

@@ -1136,7 +1136,7 @@ public class EditActivity extends Activity {
             String k = eq > 0 ? t.substring(0, eq).trim() : "";
             int hit = -1;
             for (int i = 0; i < kv.length; i++) {
-                if (!used[i] && kv[i][0].equals(k)) {
+                if (kv[i][0].equals(k)) {
                     hit = i;
                     break;
                 }

@@ -4,7 +4,9 @@ import android.app.Notification;
 import android.app.Service;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import com.lcs.tproxy.core.Control;
 import com.lcs.tproxy.core.Engine;
@@ -14,6 +16,7 @@ import com.lcs.tproxy.model.Store;
 import com.lcs.tproxy.root.EnvCheck;
 import com.lcs.tproxy.root.Root;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** Root mode: no tun, no VpnService. xray listens for tproxy, iptables does the steering. */
@@ -23,6 +26,10 @@ public class RootService extends Service {
     public static final String ACTION_STOP = "com.lcs.tproxy.STOP_ROOT";
     private long generation;
     private boolean expectedStop;
+    private final Handler ifaceHandler = new Handler(Looper.getMainLooper());
+    private Runnable ifaceWatch;
+    private List<String> appliedIfs;
+    private boolean reapplying;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -90,14 +97,73 @@ public class RootService extends Service {
             return;
         }
         armed(true);
+        appliedIfs = new ArrayList<String>(ifs);
+        startIfaceWatch(id);
         EnvCheck.V env = Root.lastEnv;
         if (env != null && env.mismatch()) Engine.I.log("警告：" + env.note);
+        if (s.rootHotspot && Root.hotspotIfaces().isEmpty()) {
+            Engine.I.log("当前未检测到热点网卡，热点起来后会自动重下规则");
+        }
+        if (Root.lastRejectDowngraded) {
+            Engine.I.log("警告：内核不支持 REJECT，禁用已降级为 DROP，部分 App 会等到超时");
+        }
         Engine.I.log("root 规则已核验：网卡 " + note
-                + " · UDP " + policyText(p == null ? Profile.UDP_BLOCK : p.effectiveUdpPolicy())
-                + " · QUIC443 " + policyText(p == null ? Profile.UDP_BLOCK : p.effectiveQuicPolicy())
-                + " · DNS " + policyText(p == null ? Profile.DNS_PROXY : p.effectiveDnsPolicy())
+                + " · UDP " + policyText(Root.udpPolicy(s, p))
+                + " · QUIC443 " + policyText(Root.quicPolicy(s, p))
+                + " · DNS " + policyText(Root.dnsPolicy(s, p))
                 + " · IPv6 " + v6Text(v6));
         if (!Control.finishStart(id, p == null ? "" : p.name, true)) cleanupCancelledBoot();
+    }
+
+    /** 热点晚起/改名：规则按旧网卡名挂的 -i 会失效，定期比一次并重下。
+     *  只在转发开启时跑；网卡列表没变就不动现有连接。 */
+    private void startIfaceWatch(final long id) {
+        stopIfaceWatch();
+        ifaceWatch = new Runnable() {
+            public void run() {
+                if (!Control.current(id) || !Store.I.settings.rootHotspot) return;
+                List<String> now = Root.effectiveIfs(Store.I.settings);
+                if (!now.equals(appliedIfs) && !reapplying) {
+                    reapplying = true;
+                    appliedIfs = new ArrayList<String>(now);
+                    Engine.I.log("热点网卡变化，正在重下规则：" + now);
+                    new Thread(new Runnable() {
+                        public void run() {
+                            reapplyRoot(id);
+                        }
+                    }, "root-iface").start();
+                }
+                ifaceHandler.postDelayed(this, 6000);
+            }
+        };
+        ifaceHandler.postDelayed(ifaceWatch, 6000);
+    }
+
+    private void reapplyRoot(long id) {
+        if (!Control.current(id)) {
+            reapplying = false;
+            return;
+        }
+        Store.Settings s = Store.I.settings;
+        List<String> ifs = Root.effectiveIfs(s);
+        Profile p = Store.I.selected();
+        String v6 = p == null ? Profile.V6_PROXY : p.v6;
+        String script = Root.script(this, s, ifs, Engine.I.redirectPort, Engine.I.tproxyPort,
+                android.os.Process.myUid(), v6, p);
+        String err = Root.apply(this, script, id);
+        reapplying = false;
+        if (err != null) {
+            Engine.I.log("热点网卡变化后重下规则失败：" + err);
+            return;
+        }
+        Engine.I.log("热点网卡已更新：" + ifs);
+    }
+
+    private void stopIfaceWatch() {
+        if (ifaceWatch != null) {
+            ifaceHandler.removeCallbacks(ifaceWatch);
+            ifaceWatch = null;
+        }
     }
 
     private static String policyText(String p) {
@@ -107,7 +173,7 @@ public class RootService extends Service {
     }
 
     private static String v6Text(String v6) {
-        if (Profile.V6_BLOCK.equals(v6)) return "静默丢弃（可能等到超时；DNS 按策略）";
+        if (Profile.V6_BLOCK.equals(v6)) return "拒绝 TCP/UDP（ICMPv6 放行；内核不支持 REJECT 时降级为 DROP）";
         if (Profile.V6_DIRECT.equals(v6)) return "直连（会漏）";
         return "直送链路";
     }
@@ -149,6 +215,8 @@ public class RootService extends Service {
 
     @Override
     public void onDestroy() {
+        stopIfaceWatch();
+        reapplying = false;
         stopForeground(true);
         if (!expectedStop && !Control.busy() && !"idle".equals(Control.state) && Control.running()) Control.stop(this);
         super.onDestroy();

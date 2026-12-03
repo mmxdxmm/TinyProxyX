@@ -1,9 +1,29 @@
-TinyProxy X 2.0.4
+TinyProxy X 2.0.5
 
 最低 Android 8.0 / API 26，目标 API 34，arm64-v8a。
 构建：Windows 运行 build.ps1；Linux/macOS 运行 build.sh（同一套 aapt2 + javac
 --release 11 + d8 + zipalign + apksigner，工具链默认 /root/android-sdk 或
 ANDROID_SDK_ROOT 指向的目录）。
+
+【2.0.5：策略语义统一——拒绝只进 filter，iptables 三条链各司其职】
+
+- 分工定死：mangle 只负责分流打标（不写 DROP），nat 只负责重定向，
+  「禁用/拦截」一律在 filter 表里做主动 REJECT，不再静默丢包干等超时。
+- 热点 IPv4 禁用走新的 filter 链 TP_FWD_BLOCK，按热点网卡逐个挂 FORWARD，
+  不再误伤 USB 等其他转发；IPv6 本机/热点禁用分别走 TP6_LOCAL_BLOCK /
+  TP6_FWD_BLOCK，只拒 TCP/UDP，ICMPv6（ND/RA/RS）放行，避免 v6 链路起不来。
+- 分流链把 53 标成 mark 1 送 lo，filter 拒绝链首条就放行 mark 1，
+  否则 DNS 会被 UDP 兜底 REJECT 连坐；未禁用的 DNS/QUIC 也显式 RETURN。
+- 豁免链分两套：本机（OUTPUT）用 -o + --uid-owner，转发（FORWARD）用 -i，
+  -i lo 只给转发链；转发 DNS 排在私网/旁路豁免之后，路由器 DNS 不再被劫。
+- 内核不支持 REJECT 时逐条降级成同匹配的 DROP，单独记 TPX_REJECT=0/1，
+  不把整条链判成 FAILED；UI 与日志如实显示「已降级为 DROP」。
+- reset/cleanup 统一循环删除 hook 与链，连续 apply 不叠加、不自我判失败；
+  apply 失败会跑清理并明确回报「已回滚为直连」或「规则清理失败」。
+- RootService 每 6 秒比对有效网卡，热点晚起/改名自动重下规则；无热点时提示。
+- test/run.sh 把 root 包纳入编译，新增 RootPolicyTest（39 项）覆盖策略顺序、
+  v6 ICMP 放行、豁免形态与 hook 文本；RefactorTest 373 项全过。
+- 约束：InjectServer.java 未改动；本轮未做真机验证（无 adb 设备/WSL）。
 
 【2.0.4：热点模式「看着接管、实际没接管」的一串修复】
 
